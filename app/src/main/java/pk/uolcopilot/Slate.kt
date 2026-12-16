@@ -6,14 +6,18 @@ import org.json.JSONObject
 import java.net.*
 
 object Slate {
-    private const val BASE = "https://slate.uol.edu.pk"
-    private val jar = java.net.CookieManager(null, CookiePolicy.ACCEPT_ALL)
+    const val BASE = "https://slate.uol.edu.pk"
 
-    class BadLogin : Exception("SLATE login nahi hua. ID password check karein.")
+    class BadLogin : Exception("SLATE session khatam. Dobara login karein.")
+
+    private var cookie = ""
+    private var agent = ""
 
     private fun http(url: String, body: String? = null, type: String = "application/x-www-form-urlencoded"): Pair<String, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 20000; c.readTimeout = 30000
+        c.setRequestProperty("Cookie", cookie)
+        if (agent.isNotEmpty()) c.setRequestProperty("User-Agent", agent)
         if (body != null) {
             c.doOutput = true
             c.setRequestProperty("Content-Type", type)
@@ -31,24 +35,14 @@ object Slate {
         return if ("/login/" in url) null else find("\"sesskey\":\"([^\"]+)\"", html)
     }
 
-    private fun session(user: String, pass: String): String {
-        CookieHandler.setDefault(jar)
-        dashboard()?.let { return it }
-        jar.cookieStore.removeAll()
-        val form = http("$BASE/login/index.php").first
-        val token = find("name=\"logintoken\" value=\"([^\"]+)\"", form) ?: ""
-        http("$BASE/login/index.php", "username=${enc(user)}&password=${enc(pass)}&logintoken=${enc(token)}")
-        return dashboard() ?: throw BadLogin()
-    }
-
     /** Syncs and returns messages for things that are new or changed. */
     @Synchronized
     fun sync(ctx: Context): List<String> {
         val p = store(ctx)
-        val user = p.getString("user", null) ?: return emptyList()
-        if (p.getBoolean("badLogin", false)) return emptyList()   // never retry a wrong password: account lock risk
-        val key = try { session(user, p.getString("pass", "")!!) }
-        catch (e: BadLogin) { p.edit().putBoolean("badLogin", true).apply(); throw e }
+        if (!p.getBoolean("slate", false) || p.getBoolean("badLogin", false)) return emptyList()
+        cookie = p.getString("cookie", "")!!
+        agent = p.getString("agent", "")!!
+        val key = dashboard() ?: run { p.edit().putBoolean("badLogin", true).apply(); throw BadLogin() }
 
         val old = JSONObject(p.getString("items", "{}")!!)
         val now = JSONObject(old.toString())
