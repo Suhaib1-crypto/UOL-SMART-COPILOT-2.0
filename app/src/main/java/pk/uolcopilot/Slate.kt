@@ -55,15 +55,34 @@ object Slate {
                 .put("args", JSONObject().put("limitnum", 50).put("timesortfrom", System.currentTimeMillis() / 1000 - 86400)))
         val res = JSONArray(http("$BASE/lib/ajax/service.php?sesskey=$key", req.toString(), "application/json").first)
         val courses = res.getJSONObject(0).getJSONObject("data").getJSONArray("courses")
-        val link = Regex("<a[^>]+href=\"($BASE/mod/(?:assign|quiz)/view\\.php\\?id=\\d+)\"[^>]*>([\\s\\S]*?)</a>")
-        for (i in 0 until courses.length()) {
+        fun clean(x: String) = x.replace(Regex("<span class=\"accesshide[\\s\\S]*?</span>|<[^>]+>"), " ")
+            .replace("&amp;", "&").replace("&nbsp;", " ").replace(Regex("\\s+"), " ").trim()
+        fun links(html: String, path: String) =
+            Regex("<a[^>]+href=\"($BASE/mod/$path\\d+)\"[^>]*>([\\s\\S]*?)</a>").findAll(html)
+                .map { it.groupValues[1] to clean(it.groupValues[2]) }.filter { it.second.isNotEmpty() }
+        fun put(key: String, t: String, c: String) = now.put(key, JSONObject().put("t", t).put("c", c).put("d", now.optJSONObject(key)?.optLong("d") ?: 0L))
+
+        for (i in 0 until courses.length()) runCatching {
             val c = courses.getJSONObject(i)
-            for (m in link.findAll(http("$BASE/course/view.php?id=${c.getInt("id")}").first)) {
-                val url = m.groupValues[1]
-                val title = m.groupValues[2].replace(Regex("<span class=\"accesshide[\\s\\S]*?</span>|<[^>]+>"), " ")
-                    .replace("&amp;", "&").replace(Regex("\\s+"), " ").trim()
-                if (title.isNotEmpty() && !now.has(url))
-                    now.put(url, JSONObject().put("t", title).put("c", c.getString("fullname")).put("d", 0L))
+            val id = c.getInt("id")
+            val name = c.getString("fullname")
+            val page = http("$BASE/course/view.php?id=$id").first
+            for ((url, t) in links(page, "(?:assign|quiz|resource|folder|url|page|forum)/view\\.php\\?id=")) {
+                put(url, t, name)
+                if ("/mod/assign/" in url) runCatching { now.getJSONObject(url).put("s", "submissionstatussubmitted" in http(url).first) }
+                if ("/mod/forum/" in url) runCatching {
+                    for ((u, title) in links(http(url).first, "forum/discuss\\.php\\?d=")) if (!now.has(u)) put(u, title, name)
+                }
+            }
+            runCatching {
+                val grades = http("$BASE/grade/report/user/index.php?id=$id").first
+                for (row in Regex("<tr[\\s\\S]*?</tr>").findAll(grades)) {
+                    fun cell(col: String) = Regex("<t[hd][^>]*column-$col\\b[^>]*>([\\s\\S]*?)</t[hd]>")
+                        .find(row.value)?.let { clean(it.groupValues[1]) } ?: ""
+                    val item = cell("itemname")
+                    val grade = cell("grade")
+                    if (item.isNotEmpty() && grade.any { it.isDigit() }) put("grade:$id:$item", "$item: $grade", name)
+                }
             }
         }
         // Due dates
@@ -76,13 +95,14 @@ object Slate {
         }
 
         val news = mutableListOf<String>()
-        if (p.getBoolean("synced", false)) for (k in now.keys()) {
+        if (p.getBoolean("synced2", false)) for (k in now.keys()) {
             val n = now.getJSONObject(k)
             val o = old.optJSONObject(k)
             if (o == null) news += "Naya: ${n.getString("t")}"
+            else if (k.startsWith("grade:") && o.getString("t") != n.getString("t")) news += "Marks: ${n.getString("t")}"
             else if (o.getLong("d") != 0L && o.getLong("d") != n.getLong("d")) news += "Date badli: ${n.getString("t")}"
         }
-        p.edit().putString("items", now.toString()).putBoolean("synced", true)
+        p.edit().putString("items", now.toString()).putBoolean("synced2", true)
             .putLong("last", System.currentTimeMillis()).apply()
 
         // Calendar link: created once, kept for when the login fails

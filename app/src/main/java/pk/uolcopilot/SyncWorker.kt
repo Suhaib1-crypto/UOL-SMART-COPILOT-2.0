@@ -11,6 +11,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         try {
             Slate.sync(ctx).forEach { notify(ctx, it) }
             if (store(ctx).getBoolean("badLogin", false)) Slate.fromCalendar(ctx).forEach { notify(ctx, it) }
+            remind(ctx)
         } catch (e: Slate.BadLogin) { notify(ctx, e.message!!) }
         catch (e: Exception) { return Result.retry() }
         return Result.success()
@@ -23,11 +24,29 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
         )
 
-        fun notify(c: Context, text: String) {
+        fun remind(c: Context) {
+            val p = store(c)
+            val items = org.json.JSONObject(p.getString("items", "{}")!!)
+            val done = p.getStringSet("reminded", emptySet())!!.toMutableSet()
+            val now = System.currentTimeMillis()
+            for (url in items.keys()) {
+                val o = items.getJSONObject(url)
+                val d = o.getLong("d")
+                if (d > now && d < now + 86400000L && !o.optBoolean("s") && done.add("$url $d"))
+                    notify(c, "24 ghante se kam: ${o.getString("t")}", url)
+            }
+            p.edit().putStringSet("reminded", done).apply()
+        }
+
+        fun notify(c: Context, text: String, url: String? = null) {
             val nm = c.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("new", "SLATE updates", NotificationManager.IMPORTANCE_DEFAULT))
-            val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-            nm.notify(text.hashCode(), Notification.Builder(c, "new").setSmallIcon(android.R.drawable.ic_popup_reminder)
+            nm.createNotificationChannel(NotificationChannel("new", "UOL updates", NotificationManager.IMPORTANCE_HIGH))
+            val items = org.json.JSONObject(store(c).getString("items", "{}")!!)
+            val link = url ?: items.keys().asSequence().firstOrNull { text.endsWith(items.getJSONObject(it).getString("t")) }
+            val i = if (link?.startsWith("https") == true) Intent(c, LoginActivity::class.java).putExtra("url", link)
+                else Intent(c, MainActivity::class.java)
+            val open = PendingIntent.getActivity(c, text.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(text.hashCode(), Notification.Builder(c, "new").setSmallIcon(R.drawable.icon)
                 .setContentTitle("UOL Copilot").setContentText(text).setContentIntent(open).setAutoCancel(true).build())
         }
     }
