@@ -8,7 +8,7 @@ import java.net.*
 object Slate {
     const val BASE = "https://slate.uol.edu.pk"
 
-    class BadLogin : Exception("SLATE session khatam. Dobara login karein.")
+    class BadLogin : Exception("SLATE sign-in failed. Please check your password.")
 
     private var cookie = ""
     private var agent = ""
@@ -39,10 +39,13 @@ object Slate {
     @Synchronized
     fun sync(ctx: Context): List<String> {
         val p = store(ctx)
-        if (!p.getBoolean("slate", false) || p.getBoolean("badLogin", false)) return emptyList()
+        if (!p.contains("s_user") && !p.getBoolean("slate", false)) return emptyList()
+        if (p.getBoolean("badLogin", false)) return emptyList()
         cookie = p.getString("cookie", "")!!
         agent = p.getString("agent", "")!!
-        val key = dashboard() ?: run { p.edit().putBoolean("badLogin", true).apply(); throw BadLogin() }
+        val key = dashboard()
+            ?: (if (AutoLogin.run(ctx)) { cookie = p.getString("cookie", "")!!; agent = p.getString("agent", "")!!; dashboard() } else null)
+            ?: run { p.edit().putBoolean("badLogin", true).apply(); throw BadLogin() }
 
         val old = JSONObject(p.getString("items", "{}")!!)
         val now = JSONObject(old.toString())
@@ -98,9 +101,9 @@ object Slate {
         if (p.getBoolean("synced2", false)) for (k in now.keys()) {
             val n = now.getJSONObject(k)
             val o = old.optJSONObject(k)
-            if (o == null) news += "Naya: ${n.getString("t")}"
+            if (o == null) news += "New: ${n.getString("t")}"
             else if (k.startsWith("grade:") && o.getString("t") != n.getString("t")) news += "Marks: ${n.getString("t")}"
-            else if (o.getLong("d") != 0L && o.getLong("d") != n.getLong("d")) news += "Date badli: ${n.getString("t")}"
+            else if (o.getLong("d") != 0L && o.getLong("d") != n.getLong("d")) news += "Date changed: ${n.getString("t")}"
         }
         p.edit().putString("items", now.toString()).putBoolean("synced2", true)
             .putLong("last", System.currentTimeMillis()).apply()
