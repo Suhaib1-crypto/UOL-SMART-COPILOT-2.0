@@ -1,0 +1,1 @@
+<resources><color name="bg">#F7FAF8</color><color name="text">#10231A</color><color name="accent">#0B6B43</color><style name="App" parent="android:Theme.DeviceDefault.DayNight"><item name="android:windowBackground">@color/bg</item><item name="android:textColorPrimary">@color/text</item><item name="android:colorAccent">@color/accent</item></style></resources>
