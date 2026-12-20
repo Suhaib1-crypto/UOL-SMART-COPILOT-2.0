@@ -16,5 +16,6 @@ object Themes {
         Th("ocean", "Ocean", false, "#EEF6FB", "#FFFFFF", "#0B2239", "#5B7891", "#D3E4F0", "#0284C7", "#38BDF8"),
         Th("mint", "Mint", false, "#EFF9F4", "#FFFFFF", "#0F2A1E", "#5C8A73", "#D2EBDD", "#059669", "#84CC16")
     )
+    val marks = mapOf("forest" to "🌳", "aurora" to "🛰️", "midnight" to "🌙", "berry" to "🦋", "sunset" to "🌅", "rose" to "🌸", "ocean" to "🐬", "mint" to "🍃")
     fun current(c: Context): Th = store(c).getString("theme", "aurora").let { id -> all.firstOrNull { it.id == id } ?: all[1] }
 }

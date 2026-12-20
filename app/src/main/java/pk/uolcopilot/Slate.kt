@@ -1,6 +1,8 @@
 package pk.uolcopilot
 
 import android.content.Context
+import java.text.SimpleDateFormat
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.*
@@ -53,7 +55,7 @@ object Slate {
         // Activities on each course page (includes ones without a due date)
         val req = JSONArray()
             .put(JSONObject().put("index", 0).put("methodname", "core_course_get_enrolled_courses_by_timeline_classification")
-                .put("args", JSONObject().put("classification", "inprogress").put("limit", 15)))
+                .put("args", JSONObject().put("classification", "all").put("limit", 0)))
             .put(JSONObject().put("index", 1).put("methodname", "core_calendar_get_action_events_by_timesort")
                 .put("args", JSONObject().put("limitnum", 50).put("timesortfrom", System.currentTimeMillis() / 1000 - 86400)))
         val res = JSONArray(http("$BASE/lib/ajax/service.php?sesskey=$key", req.toString(), "application/json").first)
@@ -63,16 +65,34 @@ object Slate {
         fun links(html: String, path: String) =
             Regex("<a[^>]+href=\"($BASE/mod/$path\\d+)\"[^>]*>([\\s\\S]*?)</a>").findAll(html)
                 .map { it.groupValues[1] to clean(it.groupValues[2]) }.filter { it.second.isNotEmpty() }
-        fun put(key: String, t: String, c: String) = now.put(key, JSONObject().put("t", t).put("c", c).put("d", now.optJSONObject(key)?.optLong("d") ?: 0L))
+        fun put(key: String, t: String, c: String) = now.put(key, JSONObject().put("t", t).put("c", c).put("d", now.optJSONObject(key)?.optLong("d") ?: 0L).put("s", now.optJSONObject(key)?.optBoolean("s") ?: false))
 
-        for (i in 0 until courses.length()) runCatching {
-            val c = courses.getJSONObject(i)
+        val nowS = System.currentTimeMillis() / 1000
+        val every = (0 until courses.length()).map { courses.getJSONObject(it) }.filter { !it.optBoolean("hidden") }
+        val list = every.filter { it.optLong("startdate") == 0L || it.optLong("startdate") > nowS - 215 * 86400 }.ifEmpty { every }
+        var fetched = 0
+        for (c in list) runCatching {
             val id = c.getInt("id")
             val name = c.getString("fullname")
             val page = http("$BASE/course/view.php?id=$id").first
             for ((url, t) in links(page, "(?:assign|quiz|resource|folder|url|page|forum)/view\\.php\\?id=")) {
                 put(url, t, name)
-                if ("/mod/assign/" in url) runCatching { now.getJSONObject(url).put("s", "submissionstatussubmitted" in http(url).first) }
+                if (("/mod/assign/" in url || "/mod/quiz/" in url) && fetched < 60) runCatching {
+                    val o = now.getJSONObject(url)
+                    val prev = old.optJSONObject(url)
+                    if (prev?.optBoolean("s") == true) { o.put("s", true); o.put("d", prev.optLong("d")); return@runCatching }
+                    fetched++
+                    val html = http(url).first
+                    val txt = clean(html)
+                    val quiz = "/mod/quiz/" in url
+                    o.put("s", if (quiz) Regex("\\bFinished\\b").containsMatchIn(txt) else ("submissionstatussubmitted" in html || "Submitted for grading" in txt))
+                    Regex((if (quiz) "Close[sd]?:?" else "Due:?") + "\\s*((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,? \\d{1,2} \\w+ \\d{4},? \\d{1,2}:\\d{2}\\s*[AP]M)").find(txt)?.let { m ->
+                        runCatching {
+                            val s = m.groupValues[1].replace(",", "").replace(Regex("(\\d)([AP]M)"), "\$1 \$2")
+                            o.put("d", SimpleDateFormat("EEEE d MMMM yyyy h:mm a", Locale.ENGLISH).parse(s)!!.time)
+                        }
+                    }
+                }
                 if ("/mod/forum/" in url) runCatching {
                     for ((u, title) in links(http(url).first, "forum/discuss\\.php\\?d=")) if (!now.has(u)) put(u, title, name)
                 }
@@ -93,7 +113,7 @@ object Slate {
         for (i in 0 until events.length()) {
             val e = events.getJSONObject(i)
             val url = e.optString("url").substringBefore("&action").ifEmpty { "event:${e.getInt("id")}" }
-            now.put(url, JSONObject().put("t", e.getString("name")).put("c", e.optJSONObject("course")?.optString("fullname") ?: "")
+            now.put(url, JSONObject().put("s", false).put("t", e.getString("name")).put("c", e.optJSONObject("course")?.optString("fullname") ?: "")
                 .put("d", e.getLong("timesort") * 1000))
         }
 
@@ -106,7 +126,8 @@ object Slate {
             else if (o.getLong("d") != 0L && o.getLong("d") != n.getLong("d")) news += "Date changed: ${n.getString("t")}"
         }
         p.edit().putString("items", now.toString()).putBoolean("synced2", true)
-            .putLong("last", System.currentTimeMillis()).apply()
+            .putLong("last", System.currentTimeMillis()).putString("status", "")
+            .putString("diag", "${list.size} current courses, ${now.length()} items").apply()
 
         // Calendar link: created once, kept for when the login fails
         if (p.getString("ics", null) == null) runCatching {

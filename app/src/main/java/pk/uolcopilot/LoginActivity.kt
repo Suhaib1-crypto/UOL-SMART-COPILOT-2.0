@@ -51,9 +51,15 @@ class LoginActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(v: WebView, url: String) {
                 if (url.startsWith(Slate.BASE)) v.evaluateJavascript("!!document.querySelector('a[href*=\"logout.php\"]')") { ok ->
-                    if (ok == "true" && !isFinishing) p.edit()
-                        .putString("cookie", CookieManager.getInstance().getCookie(Slate.BASE) ?: "")
-                        .putString("agent", v.settings.userAgentString).putBoolean("slate", true).putBoolean("badLogin", false).apply()
+                    if (ok == "true" && !isFinishing) {
+                        p.edit().putString("cookie", CookieManager.getInstance().getCookie(Slate.BASE) ?: "")
+                            .putString("agent", v.settings.userAgentString).putBoolean("slate", true).putBoolean("badLogin", false).apply()
+                        if (direct == null && !sap) { setResult(RESULT_OK); finish() }
+                    }
+                }
+                if (url.startsWith("https://hub.uol.edu.pk")) {
+                    p.edit().putString("sap_cookie", CookieManager.getInstance().getCookie("https://hub.uol.edu.pk") ?: "").apply()
+                    CookieManager.getInstance().flush()
                 }
                 val pw = p.getString("p_pass", null); val pu = p.getString("p_user", null)
                 if (sap && pw != null && pu != null && url.startsWith("https://hub.uol.edu.pk")) v.evaluateJavascript(
