@@ -18,7 +18,7 @@ object SapSync {
     private const val PICK = "function pick(id,t){var c=sap.ui.getCore().byId(id);if(!c||!c.getItems)return id+':noctl';var it=c.getItems().filter(function(i){return i.getText().indexOf(t)>=0})[0];if(!it)return id+':noitem['+c.getItems().map(function(i){return i.getText()}).join('|')+']';c.setSelectedItem(it);c.fireSelectionChange({selectedItem:it});return id+':ok'}"
     private const val LOAD = "var b=[].filter.call(document.querySelectorAll('button'),function(x){return x.innerText.trim()==='Load'})[0];if(b){b.click();r+=' load'}"
 
-    class Step(val key: String, val titles: List<String>, val actions: List<String>)
+    class Step(val key: String, val titles: List<String>, val actions: List<String>, val dataAt: Int = -1)
 
     private fun steps(): List<Step> {
         val c = Calendar.getInstance(); val m = c.get(Calendar.MONTH); val y = c.get(Calendar.YEAR)
@@ -26,7 +26,7 @@ object SapSync {
         val year = if (m == 0) y - 1 else y
         return listOf(
             Step("courses", listOf("Registered Courses"), emptyList()),
-            Step("timetable", listOf("My Timetable"), emptyList()),
+            Step("timetable", listOf("My Timetable"), listOf("(function(){try{var all=(sap.ui.core.Element&&sap.ui.core.Element.registry)?sap.ui.core.Element.registry.all():sap.ui.getCore().mElements;var out=[];Object.keys(all).forEach(function(k){var c=all[k];if(c&&c.isA&&c.isA('sap.m.PlanningCalendar')){c.getRows().forEach(function(r){r.getAppointments().forEach(function(a){out.push([a.getStartDate().getTime(),a.getEndDate().getTime(),a.getTitle(),a.getText()].join('|'))})})}});return out.join('\\n')}catch(e){return 'err '+e}})()"), 0),
             Step("results", listOf("My Results"), listOf("(function(){$PICK var r=pick('course--year','$year')+' '+pick('course--perid','$session');$LOAD;return r})()")),
             Step("transcript", listOf("Interim Transcript", "Transcript"), listOf("(function(){var c=sap.ui.getCore().byId('idApp1--degree');var r='deg';if(c&&c.getItems().length){c.setSelectedItem(c.getItems()[0]);c.fireSelectionChange({selectedItem:c.getItems()[0]})}var b=document.getElementById('idApp1--btnshow');if(b){b.click();r+=' load'}return r})()")),
             Step("fee", listOf("Student Voucher", "Fee"), emptyList()),
@@ -34,7 +34,8 @@ object SapSync {
                 "(function(y,s){var f=document.querySelector('iframe');if(!f)return 'noframe';var d;try{d=f.contentDocument}catch(e){return 'blocked'}if(!d)return 'nodoc';var ins=[].slice.call(d.querySelectorAll('input.lsField__input'));var info=ins.map(function(e){return e.id+'='+e.value});" +
                     "function setv(e,v){e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);['input','change'].forEach(function(n){e.dispatchEvent(new Event(n,{bubbles:true}))});['keydown','keyup'].forEach(function(n){e.dispatchEvent(new KeyboardEvent(n,{key:'Enter',keyCode:13,which:13,bubbles:true}))});e.blur()}" +
                     "ins.forEach(function(e){if(/semester/i.test(e.value))setv(e,s+' Semester');else if(/^20\\d\\d$/.test(e.value))setv(e,y)});return info.join(',')})('$year','$session')",
-                "(function(){var f=document.querySelector('iframe');if(!f)return 'noframe';var d=f.contentDocument;var a=d.getElementById('WD6E');if(!a)return 'noapply';['mousedown','mouseup','click'].forEach(function(n){a.dispatchEvent(new MouseEvent(n,{bubbles:true,view:d.defaultView}))});return 'applied'})()"))
+                "(function(){var f=document.querySelector('iframe');if(!f)return 'noframe';var d=f.contentDocument;var a=d.getElementById('WD6E');if(!a)return 'noapply';['mousedown','mouseup','click'].forEach(function(n){a.dispatchEvent(new MouseEvent(n,{bubbles:true,view:d.defaultView}))});return 'applied'})()",
+                "(function(){var f=document.querySelector('iframe');if(!f)return '';var d=f.contentDocument;var out=[];d.querySelectorAll('tr').forEach(function(tr){var c=[].map.call(tr.querySelectorAll('td,th'),function(x){return x.innerText.replace(/\\s+/g,' ').trim()}).filter(function(z){return z.length});if(c.length>=3)out.push(c.join('|'))});return out.join('\\n')})()"), 2)
         )
     }
 
@@ -58,6 +59,7 @@ object SapSync {
         fun done(msg: String) {
             w.destroy()
             p.edit().putString("sap_log", log.toString()).putLong("sap_last", System.currentTimeMillis()).apply()
+            if (msg.startsWith("SAP updated")) runCatching { Alerts.afterSap(ctx) }
             progress(msg, true)
         }
 
@@ -88,7 +90,12 @@ object SapSync {
         fun act(a: Int) {
             val s = list[i]
             if (a >= s.actions.size) { save(); return }
-            w.evaluateJavascript(s.actions[a]) { r -> log.append("${s.key}#$a ${r.take(200)}\n"); h.postDelayed({ act(a + 1) }, 5000) }
+            w.evaluateJavascript(s.actions[a]) { r -> log.append("${s.key}#$a ${r.take(200)}\n")
+                if (a == s.dataAt) {
+                    val t = org.json.JSONTokener(r).nextValue() as? String ?: ""
+                    if (t.isNotBlank() && !t.startsWith("err")) p.edit().putString("sap_${s.key}_data", t.take(20000)).apply()
+                }
+                h.postDelayed({ act(a + 1) }, 5000) }
         }
 
         fun save() {
