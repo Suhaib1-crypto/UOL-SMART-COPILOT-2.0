@@ -89,7 +89,7 @@ class MainActivity : Activity() {
         val items = JSONObject(store(this).getString("items", "{}")!!)
         val c = items.keys().asSequence().filter { "/mod/assign/" in it && !items.getJSONObject(it).optBoolean("s") }
             .map { it to items.getJSONObject(it) }
-            .sortedByDescending { pr -> f.intersect(tok(pr.second.getString("t") + " " + pr.second.getString("c"))).sumOf { if (it.first().isDigit()) 3 else 1 } }
+            .sortedByDescending { pr -> f.intersect(tok(pr.second.getString("t") + " " + pr.second.getString("c"))).fold(0) { acc, w -> acc + (if (w.first().isDigit()) 3 else 1) } }
             .take(5).toList()
         if (c.isEmpty()) { Toast.makeText(this, "No open assignments found. Update first.", Toast.LENGTH_LONG).show(); return }
         val labels = c.mapIndexed { i, pr -> (if (i == 0) "Best match: " else "") + pr.second.getString("t") + " (" + pr.second.getString("c") + ")" }

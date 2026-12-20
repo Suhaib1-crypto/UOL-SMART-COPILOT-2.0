@@ -58,13 +58,13 @@ class SyncWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             }
             val names = mapOf("quiz" to "Quizzes", "deadline" to "Deadlines", "marks" to "Marks", "news" to "Announcements and new items")
             val nm = c.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(kind, names[kind],
+            nm.createNotificationChannel(NotificationChannel(kind, names.getValue(kind),
                 if (kind == "quiz" || kind == "deadline") NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
             val i = if (link?.startsWith("https") == true) Intent(c, LoginActivity::class.java).putExtra("url", link)
                 else Intent(c, MainActivity::class.java)
             val open = PendingIntent.getActivity(c, text.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(text.hashCode(), Notification.Builder(c, kind).setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(names[kind]).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentTitle(names.getValue(kind)).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open).setAutoCancel(true).build())
         }
     }
